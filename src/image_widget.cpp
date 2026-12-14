@@ -55,7 +55,6 @@ void image(const Texture& texture, const ImageOptions& options) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
 
   // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
-  // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
   for (const int v : rowGuideRows(texture.height(), options.rowLineStep)) {
     const float y = rowToScreenY(p0.y, v, scale);
     draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.rowLineColor);

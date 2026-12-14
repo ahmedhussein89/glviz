@@ -23,7 +23,8 @@ struct WindowOptions {
   /// Window names (as passed to ImGui::Begin) docked top to bottom with equal height.
   /// Used only when the ini file has no layout yet, so a layout the user changed is kept.
   std::vector<std::string> dockRows;
-  /// Receives GLFW errors after init and, in Debug builds (NDEBUG not defined), OpenGL errors.
+  /// Receives GLFW errors after init and, in Debug builds (NDEBUG not defined), OpenGL errors from glviz and the
+  /// application's glbinding calls. ImGui's own GL loader calls are not error-checked.
   /// Called on the thread that raised the error. Empty: messages go to stderr.
   std::function<void(std::string_view)> log;
 };

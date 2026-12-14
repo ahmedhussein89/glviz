@@ -155,8 +155,6 @@ struct Window::Impl {
     if (ownsSlot) {
       glfwSetErrorCallback(nullptr);
       gLog = nullptr;
-    }
-    if (ownsSlot) {
       gWindowThread.store(std::thread::id{});
       gWindowExists.store(false);
     }

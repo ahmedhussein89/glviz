@@ -108,9 +108,16 @@ Texture& Texture::operator=(Texture&& other) noexcept {
 
 Texture::~Texture() { release(); }
 
+bool Texture::live() const { return id_ != 0 && generation_ == detail::contextGeneration(); }
+
+ImTextureID Texture::id() const { return live() ? static_cast<ImTextureID>(id_) : ImTextureID{0}; }
+
+bool Texture::empty() const { return !live(); }
+
 void Texture::release() {
   // Delete only if the context that created the name is still the live one; otherwise the name is already gone.
-  if (id_ != 0 && generation_ == detail::contextGeneration()) {
+  if (live()) {
+    assert(detail::onWindowThread() && "Texture destroyed or reset off the Window's thread");
     const gl::GLuint id = id_;
     gl31::glDeleteTextures(1, &id);
   }
@@ -126,10 +133,10 @@ bool Texture::upload(const ImageView& image) {
   const unsigned long long generation = detail::contextGeneration();
   if (generation == 0) return false;  // no Window: GL is not loaded
   assert(detail::onWindowThread() && "Texture::upload() called off the Window's thread");
-  if (id_ != 0 && generation_ != generation) release();  // texture from a dead context
   if (image.data == nullptr || image.width <= 0 || image.height <= 0 || !isValidStride(image)) {
     return false;
   }
+  if (id_ != 0 && generation_ != generation) release();  // texture from a dead context
   toRgba(image, rgba_);
 
   const bool reallocate = id_ == 0 || image.width != width_ || image.height != height_;

@@ -21,8 +21,9 @@ struct ImageView {
 };
 
 /// An RGBA8 OpenGL texture that ImGui can draw.
-/// Needs a live Window (the GL context). A Texture may outlive its Window: it then holds no GPU resource, its
-/// destructor skips glDeleteTextures, and upload() returns false until a new Window exists.
+/// Needs a live Window (the GL context). A Texture may outlive its Window: it then holds no GPU resource and reads as
+/// empty() (also after a new Window exists, until the next upload()), its destructor skips glDeleteTextures, and
+/// upload() returns false until a new Window exists.
 class Texture {
  public:
   Texture() = default;
@@ -37,13 +38,14 @@ class Texture {
   /// stride is invalid, or no Window exists.
   [[nodiscard]] bool upload(const ImageView& image);
 
-  [[nodiscard]] ImTextureID id() const { return static_cast<ImTextureID>(id_); }
+  [[nodiscard]] ImTextureID id() const;
   [[nodiscard]] int width() const { return width_; }
   [[nodiscard]] int height() const { return height_; }
-  [[nodiscard]] bool empty() const { return id_ == 0; }
+  [[nodiscard]] bool empty() const;
 
  private:
   void release();
+  [[nodiscard]] bool live() const;  // holds a GL name of the current context
 
   std::uint32_t id_ = 0;
   unsigned long long generation_ = 0;  // context the GL name belongs to
