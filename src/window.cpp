@@ -13,6 +13,7 @@
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>  // DockBuilder* for the initial layout
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
@@ -41,6 +42,7 @@ std::atomic<unsigned long long> gNextGeneration{1};
 constexpr int kGlMajor = 3;
 constexpr int kGlMinor = 1;
 constexpr const char* kGlslVersion = "#version 140";
+constexpr double kIdleWaitSeconds = 0.1;
 constexpr const char* kDockSpaceName = "glviz.dockspace";
 
 // Set by create() for the lifetime of the (single) Window; used by the GLFW and GL error hooks.
@@ -116,6 +118,13 @@ void buildRowLayout(ImGuiID dockspaceId, const ImGuiViewport& viewport, const st
 
 }  // namespace
 
+WindowSize capToWorkArea(WindowSize size, int workWidth, int workHeight, float fraction) {
+  if (workWidth <= 0 || workHeight <= 0) return size;
+  const int maxWidth = std::max(1, static_cast<int>(static_cast<float>(workWidth) * fraction));
+  const int maxHeight = std::max(1, static_cast<int>(static_cast<float>(workHeight) * fraction));
+  return {std::min(size.width, maxWidth), std::min(size.height, maxHeight)};
+}
+
 struct Window::Impl {
   WindowOptions options;
   GLFWwindow* window = nullptr;
@@ -125,6 +134,7 @@ struct Window::Impl {
   bool imguiGlfwReady = false;
   bool imguiGlReady = false;
   bool layoutChecked = false;
+  bool layoutResetRequested = false;
   bool afterCallbackSet = false;
   bool ownsSlot = false;  // true once create() claimed gWindowExists
   std::thread::id thread = std::this_thread::get_id();
@@ -183,9 +193,24 @@ std::expected<Window, Error> Window::create(WindowOptions options) {
   // Drivers usually return a newer compatible context; glVersion() tells what we got.
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, kGlMajor);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, kGlMinor);
+  glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);  // size the window in proportion to the monitor's DPI scale
   impl->window = glfwCreateWindow(opts.width, opts.height, opts.title.c_str(), nullptr, nullptr);
   if (impl->window == nullptr) {
     return glfwError("glfwCreateWindow failed (OpenGL 3.1 context)");
+  }
+  // GLFW_SCALE_TO_MONITOR can make the window bigger than the screen (1600x900 at 150% is 2400x1350): cap it.
+  if (GLFWmonitor* monitor = glfwGetPrimaryMonitor(); monitor != nullptr) {
+    int workX = 0;
+    int workY = 0;
+    int workWidth = 0;
+    int workHeight = 0;
+    glfwGetMonitorWorkarea(monitor, &workX, &workY, &workWidth, &workHeight);
+    WindowSize size;
+    glfwGetWindowSize(impl->window, &size.width, &size.height);
+    const WindowSize capped = capToWorkArea(size, workWidth, workHeight);
+    if (capped.width != size.width || capped.height != size.height) {
+      glfwSetWindowSize(impl->window, capped.width, capped.height);
+    }
   }
   glfwMakeContextCurrent(impl->window);
   glfwSwapInterval(opts.vsync ? 1 : 0);
@@ -210,6 +235,13 @@ std::expected<Window, Error> Window::create(WindowOptions options) {
     return std::unexpected(Error{"ImGui GLFW backend init failed"});
   }
   impl->imguiGlfwReady = true;
+  // HiDPI: scale spacing and fonts by the window's content scale (1.0 on a 100% display). Set once at startup:
+  // moving the window to a monitor with another scale is not tracked.
+  const float dpiScale = ImGui_ImplGlfw_GetContentScaleForWindow(impl->window);
+  if (dpiScale > 0.0F) {
+    ImGui::GetStyle().ScaleAllSizes(dpiScale);
+    ImGui::GetStyle().FontScaleDpi = dpiScale;
+  }
   if (!ImGui_ImplOpenGL3_Init(kGlslVersion)) {
     return std::unexpected(Error{"ImGui OpenGL3 backend init failed"});
   }
@@ -228,11 +260,15 @@ Window& Window::operator=(Window&& other) noexcept {
 }
 Window::~Window() = default;
 
-bool Window::beginFrame() {
+bool Window::beginFrame(bool waitForEvents) {
   assert(impl_ != nullptr && "beginFrame() on a moved-from Window");
   assert(impl_->thread == std::this_thread::get_id() && "Window::beginFrame() called off the creating thread");
   if (impl_ == nullptr) return false;
-  glfwPollEvents();
+  if (waitForEvents) {
+    glfwWaitEventsTimeout(kIdleWaitSeconds);
+  } else {
+    glfwPollEvents();
+  }
   if (glfwWindowShouldClose(impl_->window) != 0) {
     return false;
   }
@@ -248,6 +284,10 @@ bool Window::beginFrame() {
     if (!impl_->options.dockRows.empty() && ImGui::DockBuilderGetNode(dockspaceId) == nullptr) {
       buildRowLayout(dockspaceId, *viewport, impl_->options.dockRows);
     }
+  }
+  if (impl_->layoutResetRequested) {
+    impl_->layoutResetRequested = false;
+    if (!impl_->options.dockRows.empty()) buildRowLayout(dockspaceId, *viewport, impl_->options.dockRows);
   }
   ImGui::DockSpaceOverViewport(dockspaceId, viewport);
   return true;
@@ -268,6 +308,13 @@ void Window::endFrame() {
   glClear(GL_COLOR_BUFFER_BIT);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   glfwSwapBuffers(impl_->window);
+}
+
+void Window::resetLayout() {
+  assert(impl_ != nullptr && "resetLayout() on a moved-from Window");
+  assert(impl_->thread == std::this_thread::get_id() && "Window::resetLayout() called off the creating thread");
+  if (impl_ == nullptr) return;
+  impl_->layoutResetRequested = true;
 }
 
 void Window::requestClose() {

@@ -18,8 +18,9 @@ struct WindowOptions {
   int width = 1600;
   int height = 900;
   bool vsync = true;
-  /// ImGui layout file (window positions, dock layout). Empty: the layout is not saved.
-  std::string iniFile = "imgui.ini";
+  /// ImGui layout file (window positions, dock layout). Empty (default): the layout is not saved or loaded, so no
+  /// file appears in the working directory.
+  std::string iniFile;
   /// Window names (as passed to ImGui::Begin) docked top to bottom with equal height.
   /// Used only when the ini file has no layout yet, so a layout the user changed is kept.
   std::vector<std::string> dockRows;
@@ -28,6 +29,16 @@ struct WindowOptions {
   /// Called on the thread that raised the error. Empty: messages go to stderr.
   std::function<void(std::string_view)> log;
 };
+
+struct WindowSize {
+  int width = 0;
+  int height = 0;
+};
+
+/// Caps a window of `width` x `height` to `fraction` of the work area (the monitor minus task bars). Used after
+/// GLFW_SCALE_TO_MONITOR, which can make the default window bigger than the screen. Never grows the window; an unknown
+/// work area (zero or negative size) leaves it unchanged.
+[[nodiscard]] WindowSize capToWorkArea(WindowSize size, int workWidth, int workHeight, float fraction = 0.9F);
 
 /// One GLFW window with an OpenGL 3.1 context, glbinding and Dear ImGui (docking enabled) on top.
 ///
@@ -50,11 +61,16 @@ class Window {
   ~Window();
 
   /// Polls events and starts an ImGui frame with a dock space over the whole window.
+  /// With `waitForEvents` it sleeps until an event arrives or 100 ms pass instead of returning at once, so an idle
+  /// loop does not spin.
   /// Returns false once the window should close; then do not call endFrame().
-  [[nodiscard]] bool beginFrame();
+  [[nodiscard]] bool beginFrame(bool waitForEvents = false);
 
   /// Renders the ImGui frame and swaps buffers.
   void endFrame();
+
+  /// The next beginFrame() rebuilds the `dockRows` layout, discarding the current (or saved) dock layout.
+  void resetLayout();
 
   /// The next beginFrame() returns false.
   void requestClose();
