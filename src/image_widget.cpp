@@ -29,21 +29,21 @@ void image(const Texture& texture, const ImageOptions& options) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
 
   // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
-  const auto row_to_screen = [&](int v) { return p0.y + (static_cast<float>(v) + 0.5F) * scale; };
+  const auto rowToScreen = [&](int v) { return p0.y + (static_cast<float>(v) + 0.5F) * scale; };
 
-  if (options.row_line_step > 0) {
-    for (int v = options.row_line_step; v < texture.height(); v += options.row_line_step) {
-      const float y = row_to_screen(v);
-      draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.row_line_color);
+  if (options.rowLineStep > 0) {
+    for (int v = options.rowLineStep; v < texture.height(); v += options.rowLineStep) {
+      const float y = rowToScreen(v);
+      draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.rowLineColor);
     }
   }
 
-  if (options.hover_row && ImGui::IsItemHovered()) {
+  if (options.hoverRow && ImGui::IsItemHovered()) {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const int u = std::clamp(static_cast<int>(std::floor((mouse.x - p0.x) / scale)), 0, texture.width() - 1);
     const int v = std::clamp(static_cast<int>(std::floor((mouse.y - p0.y) / scale)), 0, texture.height() - 1);
-    const float y = row_to_screen(v);
-    draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.hover_row_color);
+    const float y = rowToScreen(v);
+    draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.hoverRowColor);
     ImGui::SetTooltip("u=%d v=%d", u, v);
   }
 }

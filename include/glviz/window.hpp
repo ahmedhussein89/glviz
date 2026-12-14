@@ -17,10 +17,10 @@ struct WindowOptions {
   int height = 900;
   bool vsync = true;
   /// ImGui layout file (window positions, dock layout). Empty: the layout is not saved.
-  std::string ini_file = "imgui.ini";
+  std::string iniFile = "imgui.ini";
   /// Window names (as passed to ImGui::Begin) docked top to bottom with equal height.
   /// Used only when the ini file has no layout yet, so a layout the user changed is kept.
-  std::vector<std::string> dock_rows;
+  std::vector<std::string> dockRows;
 };
 
 /// One GLFW window with an OpenGL 3.1 context, glbinding and Dear ImGui (docking enabled) on top.
@@ -29,9 +29,9 @@ struct WindowOptions {
 /// Use it from one thread (the one that created it). Destroy every Texture before the Window.
 ///
 ///   auto window = glviz::Window::create({.title = "demo"});
-///   while (window->begin_frame()) {
+///   while (window->beginFrame()) {
 ///     ImGui::Begin("image"); glviz::image(texture); ImGui::End();
-///     window->end_frame();
+///     window->endFrame();
 ///   }
 class Window {
  public:
@@ -44,17 +44,17 @@ class Window {
   ~Window();
 
   /// Polls events and starts an ImGui frame with a dock space over the whole window.
-  /// Returns false once the window should close; then do not call end_frame().
-  [[nodiscard]] bool begin_frame();
+  /// Returns false once the window should close; then do not call endFrame().
+  [[nodiscard]] bool beginFrame();
 
   /// Renders the ImGui frame and swaps buffers.
-  void end_frame();
+  void endFrame();
 
-  /// The next begin_frame() returns false.
-  void request_close();
+  /// The next beginFrame() returns false.
+  void requestClose();
 
   /// GL_VERSION of the context, e.g. "4.6 (Compatibility Profile) Mesa 24.0".
-  [[nodiscard]] std::string gl_version() const;
+  [[nodiscard]] std::string glVersion() const;
 
  private:
   struct Impl;

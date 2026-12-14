@@ -1,5 +1,7 @@
 #include "glviz/window.hpp"
 
+#include "window_thread.hpp"
+
 // glbinding provides the GL declarations. GLFW_INCLUDE_NONE (set in CMake) keeps GLFW from including <GL/gl.h>.
 #include <GLFW/glfw3.h>
 #include <glbinding/gl31/gl.h>
@@ -9,11 +11,14 @@
 #include <imgui_impl_opengl3.h>
 #include <imgui_internal.h>  // DockBuilder* for the initial layout
 
+#include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <expected>
 #include <format>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -21,13 +26,17 @@ namespace glviz {
 
 namespace {
 
+// One Window at a time: it owns glfwInit/glfwTerminate and the ImGui context.
+std::atomic<bool> gWindowExists{false};
+std::atomic<std::thread::id> gWindowThread{std::thread::id{}};
+
 // OpenGL 3.1 pairs with GLSL 1.40 (used by ImGui's renderer shaders).
 constexpr int kGlMajor = 3;
 constexpr int kGlMinor = 1;
 constexpr const char* kGlslVersion = "#version 140";
 constexpr const char* kDockSpaceName = "glviz.dockspace";
 
-std::unexpected<Error> glfw_error(const char* what) {
+std::unexpected<Error> glfwError(const char* what) {
   const char* description = nullptr;
   const int code = glfwGetError(&description);
   return std::unexpected(
@@ -35,12 +44,12 @@ std::unexpected<Error> glfw_error(const char* what) {
 }
 
 /// Splits the dock space into equal rows, top to bottom, and docks one window into each.
-void build_row_layout(ImGuiID dockspace_id, const ImGuiViewport& viewport, const std::vector<std::string>& rows) {
-  ImGui::DockBuilderRemoveNode(dockspace_id);
-  ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-  ImGui::DockBuilderSetNodeSize(dockspace_id, viewport.WorkSize);
+void buildRowLayout(ImGuiID dockspaceId, const ImGuiViewport& viewport, const std::vector<std::string>& rows) {
+  ImGui::DockBuilderRemoveNode(dockspaceId);
+  ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderSetNodeSize(dockspaceId, viewport.WorkSize);
 
-  ImGuiID rest = dockspace_id;
+  ImGuiID rest = dockspaceId;
   for (std::size_t i = 0; i < rows.size(); ++i) {
     ImGuiID target = rest;
     if (i + 1 < rows.size()) {
@@ -50,7 +59,7 @@ void build_row_layout(ImGuiID dockspace_id, const ImGuiViewport& viewport, const
     }
     ImGui::DockBuilderDockWindow(rows[i].c_str(), target);
   }
-  ImGui::DockBuilderFinish(dockspace_id);
+  ImGui::DockBuilderFinish(dockspaceId);
 }
 
 }  // namespace
@@ -58,11 +67,13 @@ void build_row_layout(ImGuiID dockspace_id, const ImGuiViewport& viewport, const
 struct Window::Impl {
   WindowOptions options;
   GLFWwindow* window = nullptr;
-  bool glfw_ready = false;
-  bool imgui_ready = false;
-  bool imgui_glfw_ready = false;
-  bool imgui_gl_ready = false;
-  bool layout_checked = false;
+  bool glfwReady = false;
+  bool imguiReady = false;
+  bool imguiGlfwReady = false;
+  bool imguiGlReady = false;
+  bool layoutChecked = false;
+  bool ownsSlot = false;  // true once create() claimed gWindowExists
+  std::thread::id thread = std::this_thread::get_id();
 
   Impl() = default;
   Impl(const Impl&) = delete;
@@ -72,31 +83,41 @@ struct Window::Impl {
 
   // Tears down whatever create() got to, in reverse order.
   ~Impl() {
-    if (imgui_gl_ready) ImGui_ImplOpenGL3_Shutdown();
-    if (imgui_glfw_ready) ImGui_ImplGlfw_Shutdown();
-    if (imgui_ready) ImGui::DestroyContext();
+    if (imguiGlReady) ImGui_ImplOpenGL3_Shutdown();
+    if (imguiGlfwReady) ImGui_ImplGlfw_Shutdown();
+    if (imguiReady) ImGui::DestroyContext();
     if (window != nullptr) glfwDestroyWindow(window);
-    if (glfw_ready) glfwTerminate();
+    if (glfwReady) glfwTerminate();
+    if (ownsSlot) {
+      gWindowThread.store(std::thread::id{});
+      gWindowExists.store(false);
+    }
   }
 };
 
 std::expected<Window, Error> Window::create(WindowOptions options) {
-  auto impl = std::make_unique<Impl>();
+  bool expected = false;
+  if (!gWindowExists.compare_exchange_strong(expected, true)) {
+    return std::unexpected(Error{"a glviz::Window already exists (only one is allowed)"});
+  }
+  auto impl = std::make_unique<Impl>();  // from here on ~Impl releases the slot
+  impl->ownsSlot = true;
+  gWindowThread.store(impl->thread);
   impl->options = std::move(options);
   const WindowOptions& opts = impl->options;
 
   if (glfwInit() != GLFW_TRUE) {
-    return glfw_error("glfwInit failed");
+    return glfwError("glfwInit failed");
   }
-  impl->glfw_ready = true;
+  impl->glfwReady = true;
 
   // A 3.1 context has no core/compat profile split (that starts at 3.2), so no profile hint.
-  // Drivers usually return a newer compatible context; gl_version() tells what we got.
+  // Drivers usually return a newer compatible context; glVersion() tells what we got.
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, kGlMajor);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, kGlMinor);
   impl->window = glfwCreateWindow(opts.width, opts.height, opts.title.c_str(), nullptr, nullptr);
   if (impl->window == nullptr) {
-    return glfw_error("glfwCreateWindow failed (OpenGL 3.1 context)");
+    return glfwError("glfwCreateWindow failed (OpenGL 3.1 context)");
   }
   glfwMakeContextCurrent(impl->window);
   glfwSwapInterval(opts.vsync ? 1 : 0);
@@ -104,30 +125,38 @@ std::expected<Window, Error> Window::create(WindowOptions options) {
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
-  impl->imgui_ready = true;
+  impl->imguiReady = true;
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-  io.IniFilename = opts.ini_file.empty() ? nullptr : opts.ini_file.c_str();  // Impl is on the heap: pointer stays valid
+  io.IniFilename = opts.iniFile.empty() ? nullptr : opts.iniFile.c_str();  // Impl is on the heap: pointer stays valid
   ImGui::StyleColorsDark();
 
   if (!ImGui_ImplGlfw_InitForOpenGL(impl->window, true)) {
     return std::unexpected(Error{"ImGui GLFW backend init failed"});
   }
-  impl->imgui_glfw_ready = true;
+  impl->imguiGlfwReady = true;
   if (!ImGui_ImplOpenGL3_Init(kGlslVersion)) {
     return std::unexpected(Error{"ImGui OpenGL3 backend init failed"});
   }
-  impl->imgui_gl_ready = true;
+  impl->imguiGlReady = true;
 
   return Window{std::move(impl)};
 }
 
 Window::Window(std::unique_ptr<Impl> impl) : impl_{std::move(impl)} {}
 Window::Window(Window&&) noexcept = default;
-Window& Window::operator=(Window&&) noexcept = default;
+Window& Window::operator=(Window&& other) noexcept {
+  // Swap, so a live Window is never torn down (glfwTerminate) by the assignment itself.
+  // The old state is destroyed with `other`.
+  impl_.swap(other.impl_);
+  return *this;
+}
 Window::~Window() = default;
 
-bool Window::begin_frame() {
+bool Window::beginFrame() {
+  assert(impl_ != nullptr && "beginFrame() on a moved-from Window");
+  assert(impl_->thread == std::this_thread::get_id() && "Window::beginFrame() called off the creating thread");
+  if (impl_ == nullptr) return false;
   glfwPollEvents();
   if (glfwWindowShouldClose(impl_->window) != 0) {
     return false;
@@ -138,18 +167,21 @@ bool Window::begin_frame() {
 
   // The first NewFrame() loads the ini file, so only now do we know whether a saved layout exists.
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
-  const ImGuiID dockspace_id = ImGui::GetID(kDockSpaceName);
-  if (!impl_->layout_checked) {
-    impl_->layout_checked = true;
-    if (!impl_->options.dock_rows.empty() && ImGui::DockBuilderGetNode(dockspace_id) == nullptr) {
-      build_row_layout(dockspace_id, *viewport, impl_->options.dock_rows);
+  const ImGuiID dockspaceId = ImGui::GetID(kDockSpaceName);
+  if (!impl_->layoutChecked) {
+    impl_->layoutChecked = true;
+    if (!impl_->options.dockRows.empty() && ImGui::DockBuilderGetNode(dockspaceId) == nullptr) {
+      buildRowLayout(dockspaceId, *viewport, impl_->options.dockRows);
     }
   }
-  ImGui::DockSpaceOverViewport(dockspace_id, viewport);
+  ImGui::DockSpaceOverViewport(dockspaceId, viewport);
   return true;
 }
 
-void Window::end_frame() {
+void Window::endFrame() {
+  assert(impl_ != nullptr && "endFrame() on a moved-from Window");
+  assert(impl_->thread == std::this_thread::get_id() && "Window::endFrame() called off the creating thread");
+  if (impl_ == nullptr) return;
   using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
 
   ImGui::Render();
@@ -163,9 +195,24 @@ void Window::end_frame() {
   glfwSwapBuffers(impl_->window);
 }
 
-void Window::request_close() { glfwSetWindowShouldClose(impl_->window, GLFW_TRUE); }
+void Window::requestClose() {
+  assert(impl_ != nullptr && "requestClose() on a moved-from Window");
+  assert(impl_->thread == std::this_thread::get_id() && "Window::requestClose() called off the creating thread");
+  if (impl_ == nullptr) return;
+  glfwSetWindowShouldClose(impl_->window, GLFW_TRUE);
+}
 
-std::string Window::gl_version() const {
+namespace detail {
+
+bool onWindowThread() noexcept {
+  const std::thread::id owner = gWindowThread.load();
+  return owner == std::thread::id{} || owner == std::this_thread::get_id();
+}
+
+}  // namespace detail
+
+std::string Window::glVersion() const {
+  if (impl_ == nullptr) return "unknown";
   const auto* version = gl31::glGetString(gl31::GL_VERSION);
   return version != nullptr ? std::string{reinterpret_cast<const char*>(version)} : std::string{"unknown"};
 }

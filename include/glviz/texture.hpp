@@ -32,8 +32,9 @@ class Texture {
   ~Texture();
 
   /// Copies the image into the texture (converted to RGBA on the CPU; OpenGL 3.1 has no texture swizzle).
-  /// Reallocates GPU storage only when the size changes. Returns false (texture unchanged) if the view is empty.
-  bool upload(const ImageView& image);
+  /// Reallocates GPU storage only when the size changes. Returns false (texture unchanged) if the view is empty or its
+  /// stride is invalid.
+  [[nodiscard]] bool upload(const ImageView& image);
 
   [[nodiscard]] ImTextureID id() const { return static_cast<ImTextureID>(id_); }
   [[nodiscard]] int width() const { return width_; }
@@ -49,7 +50,10 @@ class Texture {
   std::vector<std::uint8_t> rgba_;  // reused conversion buffer
 };
 
-/// Converts any supported format to tightly packed RGBA8 (exposed for tests).
-void to_rgba(const ImageView& image, std::vector<std::uint8_t>& rgba);
+/// True when the row stride can hold one row of pixels (0 means tightly packed).
+[[nodiscard]] bool isValidStride(const ImageView& image);
+
+/// Converts any supported format to tightly packed RGBA8 (exposed for tests). Expects isValidStride(image).
+void toRgba(const ImageView& image, std::vector<std::uint8_t>& rgba);
 
 }  // namespace glviz

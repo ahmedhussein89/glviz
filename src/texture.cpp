@@ -1,7 +1,10 @@
 #include "glviz/texture.hpp"
 
+#include "window_thread.hpp"
+
 #include <glbinding/gl31/gl.h>
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -11,7 +14,7 @@ namespace glviz {
 
 namespace {
 
-std::size_t channel_count(PixelFormat format) {
+std::size_t channelCount(PixelFormat format) {
   switch (format) {
     case PixelFormat::kGray8:
       return 1;
@@ -24,44 +27,63 @@ std::size_t channel_count(PixelFormat format) {
   return 1;
 }
 
-}  // namespace
-
-void to_rgba(const ImageView& image, std::vector<std::uint8_t>& rgba) {
+/// Runs convert(srcPixel, dstPixel) over every pixel. The format is handled by the caller, outside the loops.
+template <typename PixelConvert>
+void forEachPixel(const ImageView& image, std::vector<std::uint8_t>& rgba, std::size_t channels, PixelConvert convert) {
   const auto width = static_cast<std::size_t>(image.width);
   const auto height = static_cast<std::size_t>(image.height);
-  const std::size_t channels = channel_count(image.format);
   const std::size_t stride = image.stride == 0 ? width * channels : image.stride;
-  rgba.resize(width * height * 4);
 
   for (std::size_t y = 0; y < height; ++y) {
     const std::uint8_t* src = image.data + y * stride;
     std::uint8_t* dst = rgba.data() + y * width * 4;
     for (std::size_t x = 0; x < width; ++x, src += channels, dst += 4) {
-      switch (image.format) {
-        case PixelFormat::kGray8:
-          dst[0] = dst[1] = dst[2] = src[0];
-          dst[3] = 255;
-          break;
-        case PixelFormat::kRgb8:
-          dst[0] = src[0];
-          dst[1] = src[1];
-          dst[2] = src[2];
-          dst[3] = 255;
-          break;
-        case PixelFormat::kBgr8:
-          dst[0] = src[2];
-          dst[1] = src[1];
-          dst[2] = src[0];
-          dst[3] = 255;
-          break;
-        case PixelFormat::kRgba8:
-          dst[0] = src[0];
-          dst[1] = src[1];
-          dst[2] = src[2];
-          dst[3] = src[3];
-          break;
-      }
+      convert(src, dst);
     }
+  }
+}
+
+}  // namespace
+
+bool isValidStride(const ImageView& image) {
+  const std::size_t rowBytes = static_cast<std::size_t>(image.width) * channelCount(image.format);
+  return image.stride == 0 || image.stride >= rowBytes;
+}
+
+void toRgba(const ImageView& image, std::vector<std::uint8_t>& rgba) {
+  rgba.resize(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4);
+
+  switch (image.format) {
+    case PixelFormat::kGray8:
+      forEachPixel(image, rgba, 1, [](const std::uint8_t* src, std::uint8_t* dst) {
+        dst[0] = dst[1] = dst[2] = src[0];
+        dst[3] = 255;
+      });
+      break;
+    case PixelFormat::kRgb8:
+      forEachPixel(image, rgba, 3, [](const std::uint8_t* src, std::uint8_t* dst) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 255;
+      });
+      break;
+    case PixelFormat::kBgr8:
+      forEachPixel(image, rgba, 3, [](const std::uint8_t* src, std::uint8_t* dst) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = 255;
+      });
+      break;
+    case PixelFormat::kRgba8:
+      forEachPixel(image, rgba, 4, [](const std::uint8_t* src, std::uint8_t* dst) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = src[3];
+      });
+      break;
   }
 }
 
@@ -97,10 +119,11 @@ void Texture::release() {
 bool Texture::upload(const ImageView& image) {
   using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
 
-  if (image.data == nullptr || image.width <= 0 || image.height <= 0) {
+  assert(detail::onWindowThread() && "Texture::upload() called off the Window's thread");
+  if (image.data == nullptr || image.width <= 0 || image.height <= 0 || !isValidStride(image)) {
     return false;
   }
-  to_rgba(image, rgba_);
+  toRgba(image, rgba_);
 
   const bool reallocate = id_ == 0 || image.width != width_ || image.height != height_;
   if (id_ == 0) {

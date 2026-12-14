@@ -26,13 +26,13 @@ target_link_libraries(my_app PRIVATE glviz::glviz)   # brings ImGui (<imgui.h>) 
 ```
 
 ```cpp
-auto window = glviz::Window::create({.title = "demo", .dock_rows = {"Image"}});
+auto window = glviz::Window::create({.title = "demo", .dockRows = {"Image"}});
 glviz::Texture texture;  // destroy textures before the window
 texture.upload({.data = mat.data, .width = mat.cols, .height = mat.rows, .stride = mat.step});
-while (window->begin_frame()) {
-  if (ImGui::Begin("Image")) glviz::image(texture, {.row_line_step = 20});
+while (window->beginFrame()) {
+  if (ImGui::Begin("Image")) glviz::image(texture, {.rowLineStep = 20});
   ImGui::End();
-  window->end_frame();
+  window->endFrame();
 }
 ```
 
