@@ -6,4 +6,8 @@ namespace glviz::detail {
 /// Used by debug asserts (Texture::upload etc.).
 [[nodiscard]] bool onWindowThread() noexcept;
 
+/// Identifies the live GL context: 0 when no Window exists, otherwise a number that is new for every Window.
+/// A Texture remembers the value it was created under; if it differs, its GL name is gone and must not be used.
+[[nodiscard]] unsigned long long contextGeneration() noexcept;
+
 }  // namespace glviz::detail

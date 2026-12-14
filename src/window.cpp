@@ -4,6 +4,8 @@
 
 // glbinding provides the GL declarations. GLFW_INCLUDE_NONE (set in CMake) keeps GLFW from including <GL/gl.h>.
 #include <GLFW/glfw3.h>
+#include <glbinding/AbstractFunction.h>
+#include <glbinding/FunctionCall.h>
 #include <glbinding/gl31/gl.h>
 #include <glbinding/glbinding.h>
 #include <imgui.h>
@@ -14,10 +16,13 @@
 #include <atomic>
 #include <cassert>
 #include <cstddef>
+#include <cstdio>
 #include <expected>
 #include <format>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -29,12 +34,59 @@ namespace {
 // One Window at a time: it owns glfwInit/glfwTerminate and the ImGui context.
 std::atomic<bool> gWindowExists{false};
 std::atomic<std::thread::id> gWindowThread{std::thread::id{}};
+std::atomic<unsigned long long> gContextGeneration{0};  // 0 = no live GL context
+std::atomic<unsigned long long> gNextGeneration{1};
 
 // OpenGL 3.1 pairs with GLSL 1.40 (used by ImGui's renderer shaders).
 constexpr int kGlMajor = 3;
 constexpr int kGlMinor = 1;
 constexpr const char* kGlslVersion = "#version 140";
 constexpr const char* kDockSpaceName = "glviz.dockspace";
+
+// Set by create() for the lifetime of the (single) Window; used by the GLFW and GL error hooks.
+std::function<void(std::string_view)> gLog;
+
+void logMessage(std::string_view message) {
+  if (gLog) {
+    gLog(message);
+  } else {
+    std::fprintf(stderr, "glviz: %.*s\n", static_cast<int>(message.size()), message.data());
+  }
+}
+
+void glfwErrorCallback(int code, const char* description) {
+  logMessage(std::format("GLFW error {:#x}: {}", code, description != nullptr ? description : "unknown"));
+}
+
+#ifndef NDEBUG
+const char* glErrorName(gl31::GLenum error) {
+  switch (error) {
+    case gl31::GL_INVALID_ENUM:
+      return "GL_INVALID_ENUM";
+    case gl31::GL_INVALID_VALUE:
+      return "GL_INVALID_VALUE";
+    case gl31::GL_INVALID_OPERATION:
+      return "GL_INVALID_OPERATION";
+    case gl31::GL_OUT_OF_MEMORY:
+      return "GL_OUT_OF_MEMORY";
+    case gl31::GL_INVALID_FRAMEBUFFER_OPERATION:
+      return "GL_INVALID_FRAMEBUFFER_OPERATION";
+    default:
+      return "unknown GL error";
+  }
+}
+
+// glGetError below is itself a callbacked call: the guard stops the recursion.
+void glAfterCallback(const glbinding::FunctionCall& call) {
+  thread_local bool inside = false;
+  if (inside) return;
+  inside = true;
+  for (auto error = gl31::glGetError(); error != gl31::GL_NO_ERROR; error = gl31::glGetError()) {
+    logMessage(std::format("OpenGL error {} after {}", glErrorName(error), call.function->name()));
+  }
+  inside = false;
+}
+#endif
 
 std::unexpected<Error> glfwError(const char* what) {
   const char* description = nullptr;
@@ -68,10 +120,12 @@ struct Window::Impl {
   WindowOptions options;
   GLFWwindow* window = nullptr;
   bool glfwReady = false;
+  bool publishedContext = false;  // true while gContextGeneration holds this window's value
   bool imguiReady = false;
   bool imguiGlfwReady = false;
   bool imguiGlReady = false;
   bool layoutChecked = false;
+  bool afterCallbackSet = false;
   bool ownsSlot = false;  // true once create() claimed gWindowExists
   std::thread::id thread = std::this_thread::get_id();
 
@@ -83,11 +137,25 @@ struct Window::Impl {
 
   // Tears down whatever create() got to, in reverse order.
   ~Impl() {
+    // First: textures must see the context as gone before anything is torn down.
+    if (publishedContext) gContextGeneration.store(0);
+    // glbinding keys its function table by context handle; a new context can reuse the old handle value.
+#ifndef NDEBUG
+    if (afterCallbackSet) {
+      glbinding::setCallbackMask(glbinding::CallbackMask::None);
+      glbinding::setAfterCallback(nullptr);
+    }
+#endif
+    if (publishedContext) glbinding::releaseCurrentContext();
     if (imguiGlReady) ImGui_ImplOpenGL3_Shutdown();
     if (imguiGlfwReady) ImGui_ImplGlfw_Shutdown();
     if (imguiReady) ImGui::DestroyContext();
     if (window != nullptr) glfwDestroyWindow(window);
     if (glfwReady) glfwTerminate();
+    if (ownsSlot) {
+      glfwSetErrorCallback(nullptr);
+      gLog = nullptr;
+    }
     if (ownsSlot) {
       gWindowThread.store(std::thread::id{});
       gWindowExists.store(false);
@@ -106,6 +174,8 @@ std::expected<Window, Error> Window::create(WindowOptions options) {
   impl->options = std::move(options);
   const WindowOptions& opts = impl->options;
 
+  gLog = opts.log;
+  glfwSetErrorCallback(glfwErrorCallback);  // valid before glfwInit
   if (glfwInit() != GLFW_TRUE) {
     return glfwError("glfwInit failed");
   }
@@ -122,6 +192,13 @@ std::expected<Window, Error> Window::create(WindowOptions options) {
   glfwMakeContextCurrent(impl->window);
   glfwSwapInterval(opts.vsync ? 1 : 0);
   glbinding::initialize(glfwGetProcAddress);
+  gContextGeneration.store(gNextGeneration.fetch_add(1));
+  impl->publishedContext = true;
+#ifndef NDEBUG
+  glbinding::setAfterCallback(glAfterCallback);
+  glbinding::setCallbackMask(glbinding::CallbackMask::After);
+  impl->afterCallbackSet = true;
+#endif
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
@@ -210,6 +287,8 @@ bool onWindowThread() noexcept {
 }
 
 }  // namespace detail
+
+unsigned long long detail::contextGeneration() noexcept { return gContextGeneration.load(); }
 
 std::string Window::glVersion() const {
   if (impl_ == nullptr) return "unknown";

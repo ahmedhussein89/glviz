@@ -1,8 +1,10 @@
 #pragma once
 
 #include <expected>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace glviz {
@@ -21,6 +23,9 @@ struct WindowOptions {
   /// Window names (as passed to ImGui::Begin) docked top to bottom with equal height.
   /// Used only when the ini file has no layout yet, so a layout the user changed is kept.
   std::vector<std::string> dockRows;
+  /// Receives GLFW errors after init and, in Debug builds (NDEBUG not defined), OpenGL errors.
+  /// Called on the thread that raised the error. Empty: messages go to stderr.
+  std::function<void(std::string_view)> log;
 };
 
 /// One GLFW window with an OpenGL 3.1 context, glbinding and Dear ImGui (docking enabled) on top.

@@ -89,6 +89,7 @@ void toRgba(const ImageView& image, std::vector<std::uint8_t>& rgba) {
 
 Texture::Texture(Texture&& other) noexcept
     : id_{std::exchange(other.id_, 0)},
+      generation_{std::exchange(other.generation_, 0)},
       width_{std::exchange(other.width_, 0)},
       height_{std::exchange(other.height_, 0)},
       rgba_{std::move(other.rgba_)} {}
@@ -97,6 +98,7 @@ Texture& Texture::operator=(Texture&& other) noexcept {
   if (this != &other) {
     release();
     id_ = std::exchange(other.id_, 0);
+    generation_ = std::exchange(other.generation_, 0);
     width_ = std::exchange(other.width_, 0);
     height_ = std::exchange(other.height_, 0);
     rgba_ = std::move(other.rgba_);
@@ -107,11 +109,13 @@ Texture& Texture::operator=(Texture&& other) noexcept {
 Texture::~Texture() { release(); }
 
 void Texture::release() {
-  if (id_ != 0) {
+  // Delete only if the context that created the name is still the live one; otherwise the name is already gone.
+  if (id_ != 0 && generation_ == detail::contextGeneration()) {
     const gl::GLuint id = id_;
     gl31::glDeleteTextures(1, &id);
-    id_ = 0;
   }
+  id_ = 0;
+  generation_ = 0;
   width_ = 0;
   height_ = 0;
 }
@@ -119,7 +123,10 @@ void Texture::release() {
 bool Texture::upload(const ImageView& image) {
   using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
 
+  const unsigned long long generation = detail::contextGeneration();
+  if (generation == 0) return false;  // no Window: GL is not loaded
   assert(detail::onWindowThread() && "Texture::upload() called off the Window's thread");
+  if (id_ != 0 && generation_ != generation) release();  // texture from a dead context
   if (image.data == nullptr || image.width <= 0 || image.height <= 0 || !isValidStride(image)) {
     return false;
   }
@@ -130,6 +137,7 @@ bool Texture::upload(const ImageView& image) {
     GLuint id = 0;
     glGenTextures(1, &id);
     id_ = id;
+    generation_ = generation;
     glBindTexture(GL_TEXTURE_2D, id_);
     // Minify smoothly; magnify with nearest so single pixels stay visible when zoomed in.
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(GL_LINEAR));
