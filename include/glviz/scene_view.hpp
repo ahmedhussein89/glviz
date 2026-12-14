@@ -42,6 +42,7 @@ struct Scene {
 struct PanelInfo {
   bool drawn = false;    ///< The scene was rendered and shown.
   bool hovered = false;  ///< The mouse is over the rendered image.
+  bool active = false;   ///< A mouse button pressed on the image is still held (a drag may leave the image).
   ImVec2 size;           ///< Panel content size in ImGui units.
 };
 

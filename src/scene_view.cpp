@@ -215,9 +215,16 @@ PanelInfo SceneView::draw(const char* title, const Scene& scene,
       if (projectionForAspect) panelScene.projection = projectionForAspect(info.size.x / info.size.y);
       if (render(panelScene, pixels.width, pixels.height)) {
         // OpenGL's origin is bottom-left: flip v.
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
         ImGui::Image(textureId(), info.size, ImVec2{0.0F, 1.0F}, ImVec2{1.0F, 0.0F});
+        // An Image takes no input, so a drag on it would move the window: cover it with an invisible button.
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::InvisibleButton(
+            "##sceneInput", info.size,
+            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         info.drawn = true;
         info.hovered = ImGui::IsItemHovered();
+        info.active = ImGui::IsItemActive();
       }
     }
   }
