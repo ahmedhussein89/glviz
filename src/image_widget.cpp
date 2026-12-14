@@ -7,21 +7,47 @@
 
 namespace glviz {
 
+ImageFit fitImage(int imageWidth, int imageHeight, float availWidth, float availHeight) {
+  const auto width = static_cast<float>(imageWidth);
+  const auto height = static_cast<float>(imageHeight);
+  ImageFit fit;
+  fit.scale = std::max(std::min(availWidth / width, availHeight / height), 0.01F);
+  fit.width = width * fit.scale;
+  fit.height = height * fit.scale;
+  fit.offsetX = std::max(0.0F, (availWidth - fit.width) * 0.5F);
+  fit.offsetY = std::max(0.0F, (availHeight - fit.height) * 0.5F);
+  return fit;
+}
+
+std::vector<int> rowGuideRows(int imageHeight, int step) {
+  std::vector<int> rows;
+  if (step <= 0) return rows;
+  for (int v = step; v < imageHeight; v += step) rows.push_back(v);
+  return rows;
+}
+
+float rowToScreenY(float screenTop, int row, float scale) {
+  return screenTop + (static_cast<float>(row) + 0.5F) * scale;
+}
+
+PixelPos hoverPixel(float mouseX, float mouseY, float originX, float originY, float scale, int imageWidth,
+                    int imageHeight) {
+  return {std::clamp(static_cast<int>(std::floor((mouseX - originX) / scale)), 0, imageWidth - 1),
+          std::clamp(static_cast<int>(std::floor((mouseY - originY) / scale)), 0, imageHeight - 1)};
+}
+
 void image(const Texture& texture, const ImageOptions& options) {
   if (texture.empty()) {
     ImGui::TextUnformatted("(no image)");
     return;
   }
-  const auto width = static_cast<float>(texture.width());
-  const auto height = static_cast<float>(texture.height());
-
   // Fit into the free space of the window, keep the aspect ratio, center.
   const ImVec2 avail = ImGui::GetContentRegionAvail();
-  const float scale = std::max(std::min(avail.x / width, avail.y / height), 0.01F);
-  const ImVec2 size{width * scale, height * scale};
+  const ImageFit fit = fitImage(texture.width(), texture.height(), avail.x, avail.y);
+  const float scale = fit.scale;
+  const ImVec2 size{fit.width, fit.height};
   const ImVec2 cursor = ImGui::GetCursorPos();
-  ImGui::SetCursorPos(ImVec2{cursor.x + std::max(0.0F, (avail.x - size.x) * 0.5F),
-                             cursor.y + std::max(0.0F, (avail.y - size.y) * 0.5F)});
+  ImGui::SetCursorPos(ImVec2{cursor.x + fit.offsetX, cursor.y + fit.offsetY});
 
   ImGui::Image(texture.id(), size);
   const ImVec2 p0 = ImGui::GetItemRectMin();
@@ -29,22 +55,18 @@ void image(const Texture& texture, const ImageOptions& options) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
 
   // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
-  const auto rowToScreen = [&](int v) { return p0.y + (static_cast<float>(v) + 0.5F) * scale; };
-
-  if (options.rowLineStep > 0) {
-    for (int v = options.rowLineStep; v < texture.height(); v += options.rowLineStep) {
-      const float y = rowToScreen(v);
-      draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.rowLineColor);
-    }
+  // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
+  for (const int v : rowGuideRows(texture.height(), options.rowLineStep)) {
+    const float y = rowToScreenY(p0.y, v, scale);
+    draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.rowLineColor);
   }
 
   if (options.hoverRow && ImGui::IsItemHovered()) {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const int u = std::clamp(static_cast<int>(std::floor((mouse.x - p0.x) / scale)), 0, texture.width() - 1);
-    const int v = std::clamp(static_cast<int>(std::floor((mouse.y - p0.y) / scale)), 0, texture.height() - 1);
-    const float y = rowToScreen(v);
+    const PixelPos px = hoverPixel(mouse.x, mouse.y, p0.x, p0.y, scale, texture.width(), texture.height());
+    const float y = rowToScreenY(p0.y, px.v, scale);
     draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.hoverRowColor);
-    ImGui::SetTooltip("u=%d v=%d", u, v);
+    ImGui::SetTooltip("u=%d v=%d", px.u, px.v);
   }
 }
 

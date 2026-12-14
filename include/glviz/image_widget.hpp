@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace glviz {
 
@@ -23,6 +24,33 @@ struct ImageOptions {
   bool hoverRow = true;
   ImU32 hoverRowColor = rgba(255, 220, 0);
 };
+
+/// Where an image goes inside a free region. Pure math, no ImGui or GL context needed.
+struct ImageFit {
+  float scale = 1.0F;  ///< Screen pixels per image pixel (at least 0.01).
+  float width = 0.0F;  ///< Drawn size.
+  float height = 0.0F;
+  float offsetX = 0.0F;  ///< Shift from the region origin that centers the image (never negative).
+  float offsetY = 0.0F;
+};
+
+struct PixelPos {
+  int u = 0;
+  int v = 0;
+};
+
+/// Fits an imageWidth x imageHeight image into availWidth x availHeight keeping the aspect ratio, centered.
+[[nodiscard]] ImageFit fitImage(int imageWidth, int imageHeight, float availWidth, float availHeight);
+
+/// Image rows that get a guide line: step, 2*step, ... below imageHeight. Empty when step <= 0.
+[[nodiscard]] std::vector<int> rowGuideRows(int imageHeight, int step);
+
+/// Screen y of the pixel centers of row v, for an image whose top edge is at screenTop.
+[[nodiscard]] float rowToScreenY(float screenTop, int row, float scale);
+
+/// Image pixel under the mouse, clamped to the image. (originX, originY) is the screen position of the top-left corner.
+[[nodiscard]] PixelPos hoverPixel(float mouseX, float mouseY, float originX, float originY, float scale, int imageWidth,
+                                  int imageHeight);
 
 /// Draws the texture into the current ImGui window: scaled to fit the remaining space, aspect ratio kept, centered.
 void image(const Texture& texture, const ImageOptions& options = {});
