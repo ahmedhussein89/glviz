@@ -52,7 +52,26 @@ struct PixelPos {
 [[nodiscard]] PixelPos hoverPixel(float mouseX, float mouseY, float originX, float originY, float scale, int imageWidth,
                                   int imageHeight);
 
+/// Image <-> screen mapping of a drawn image. Pure math. Pixel (u, v) covers [u, u + 1) x [v, v + 1) in image space.
+struct ImageTransform {
+  float originX = 0.0F;  ///< Screen position of the image's top-left corner.
+  float originY = 0.0F;
+  float scale = 1.0F;     ///< Screen pixels per image pixel.
+  bool valid = false;     ///< True when an image was drawn. False (scale 0): skip overlays.
+  bool hovered = false;   ///< The image is under the mouse (whatever `ImageOptions::hoverRow` says).
+  PixelPos hoveredPixel;  ///< Valid when hovered.
+
+  /// Screen position of the center of pixel (u, v); also accepts sub-pixel keypoint coordinates.
+  [[nodiscard]] float toScreenX(float u) const { return originX + (u + 0.5F) * scale; }
+  [[nodiscard]] float toScreenY(float v) const { return originY + (v + 0.5F) * scale; }
+  /// Continuous image coordinates under a screen position (not clamped).
+  [[nodiscard]] float toImageU(float x) const { return (x - originX) / scale - 0.5F; }
+  [[nodiscard]] float toImageV(float y) const { return (y - originY) / scale - 0.5F; }
+};
+
 /// Draws the texture into the current ImGui window: scaled to fit the remaining space, aspect ratio kept, centered.
-void image(const Texture& texture, const ImageOptions& options = {});
+/// Returns the mapping so callers can draw overlays (keypoints, matches). Empty texture: nothing is drawn but a label,
+/// `valid` is false and `scale` is 0.
+ImageTransform image(const Texture& texture, const ImageOptions& options = {});
 
 }  // namespace glviz

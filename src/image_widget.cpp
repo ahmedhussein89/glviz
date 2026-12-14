@@ -36,10 +36,12 @@ PixelPos hoverPixel(float mouseX, float mouseY, float originX, float originY, fl
           std::clamp(static_cast<int>(std::floor((mouseY - originY) / scale)), 0, imageHeight - 1)};
 }
 
-void image(const Texture& texture, const ImageOptions& options) {
+ImageTransform image(const Texture& texture, const ImageOptions& options) {
   if (texture.empty()) {
     ImGui::TextUnformatted("(no image)");
-    return;
+    ImageTransform none;
+    none.scale = 0.0F;
+    return none;
   }
   // Fit into the free space of the window, keep the aspect ratio, center.
   const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -53,6 +55,11 @@ void image(const Texture& texture, const ImageOptions& options) {
   const ImVec2 p0 = ImGui::GetItemRectMin();
   const ImVec2 p1 = ImGui::GetItemRectMax();
   ImDrawList* draw = ImGui::GetWindowDrawList();
+  ImageTransform transform;
+  transform.originX = p0.x;
+  transform.originY = p0.y;
+  transform.scale = scale;
+  transform.valid = true;
 
   // Lines go through the pixel centers of row v, the same rows cv::line(…, {0, v}, …) would paint.
   for (const int v : rowGuideRows(texture.height(), options.rowLineStep)) {
@@ -60,13 +67,18 @@ void image(const Texture& texture, const ImageOptions& options) {
     draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.rowLineColor);
   }
 
-  if (options.hoverRow && ImGui::IsItemHovered()) {
+  if (ImGui::IsItemHovered()) {
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const PixelPos px = hoverPixel(mouse.x, mouse.y, p0.x, p0.y, scale, texture.width(), texture.height());
-    const float y = rowToScreenY(p0.y, px.v, scale);
-    draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.hoverRowColor);
-    ImGui::SetTooltip("u=%d v=%d", px.u, px.v);
+    transform.hovered = true;
+    transform.hoveredPixel = px;
+    if (options.hoverRow) {
+      const float y = rowToScreenY(p0.y, px.v, scale);
+      draw->AddLine(ImVec2{p0.x, y}, ImVec2{p1.x, y}, options.hoverRowColor);
+      ImGui::SetTooltip("u=%d v=%d", px.u, px.v);
+    }
   }
+  return transform;
 }
 
 }  // namespace glviz
