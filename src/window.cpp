@@ -335,6 +335,8 @@ bool onWindowThread() noexcept {
 
 unsigned long long detail::contextGeneration() noexcept { return gContextGeneration.load(); }
 
+void detail::logMessage(std::string_view message) { ::glviz::logMessage(message); }
+
 std::string Window::glVersion() const {
   if (impl_ == nullptr) return "unknown";
   const auto* version = gl31::glGetString(gl31::GL_VERSION);

@@ -36,4 +36,8 @@ while (window->beginFrame()) {
 }
 ```
 
+For 3D, `glviz::SceneView` renders coloured points and lines (`Scene`) offscreen and shows them in a dockable panel:
+`sceneView.draw("Map", {.points = points, .lines = lines, .view = view, .projection = proj});` between `beginFrame()`
+and `endFrame()`. `render()` and `readPixels()` give the same image without ImGui.
+
 One `Window` at a time, used from the thread that created it.

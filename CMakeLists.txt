@@ -40,7 +40,9 @@ target_link_libraries(glviz_imgui PRIVATE glfw ${CMAKE_DL_LIBS})
 
 # --- glviz ----------------------------------------------------------------------------------------------------------
 add_library(glviz STATIC
+  src/gl_objects.cpp
   src/image_widget.cpp
+  src/scene_view.cpp
   src/texture.cpp
   src/window.cpp
 )
