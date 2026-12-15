@@ -65,6 +65,9 @@ bool SceneView::ensureResources() {
   // First use, or the Window that owned the objects is gone (they are inert then): build everything again.
   width_ = 0;
   height_ = 0;
+  pointCapacity_ = 0;
+  pointCount_ = 0;
+  pointsUploadedVersion_ = 0;
   if (const auto linked = program_.link(kVertexShader, kFragmentShader); !linked) {
     detail::logMessage(std::format("SceneView: {}", linked.error().message));
     return false;
@@ -120,6 +123,27 @@ bool SceneView::resizeTarget(int width, int height) {
   return true;
 }
 
+namespace {
+
+void setupAttributes(int positionLocation, int colorLocation) {
+  using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
+
+  const auto stride = static_cast<GLsizei>(sizeof(ColorVertex));
+  if (positionLocation >= 0) {
+    const auto location = static_cast<GLuint>(positionLocation);
+    glEnableVertexAttribArray(location);
+    glVertexAttribPointer(location, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
+  }
+  if (colorLocation >= 0) {
+    const auto location = static_cast<GLuint>(colorLocation);
+    glEnableVertexAttribArray(location);
+    glVertexAttribPointer(location, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
+                          reinterpret_cast<const void*>(kColorOffset));  // NOLINT(performance-no-int-to-ptr)
+  }
+}
+
+}  // namespace
+
 void SceneView::drawVertices(std::span<const ColorVertex> vertices, bool lines, Buffer& buffer, VertexArray& array) {
   using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
 
@@ -129,19 +153,43 @@ void SceneView::drawVertices(std::span<const ColorVertex> vertices, bool lines, 
   glBindVertexArray(array.id());
   glBindBuffer(GL_ARRAY_BUFFER, buffer.id());
   glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(ColorVertex)), vertices.data(), GL_STREAM_DRAW);
-  const auto stride = static_cast<GLsizei>(sizeof(ColorVertex));
-  if (positionLocation_ >= 0) {
-    const auto location = static_cast<GLuint>(positionLocation_);
-    glEnableVertexAttribArray(location);
-    glVertexAttribPointer(location, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
-  }
-  if (colorLocation_ >= 0) {
-    const auto location = static_cast<GLuint>(colorLocation_);
-    glEnableVertexAttribArray(location);
-    glVertexAttribPointer(location, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
-                          reinterpret_cast<const void*>(kColorOffset));  // NOLINT(performance-no-int-to-ptr)
-  }
+  setupAttributes(positionLocation_, colorLocation_);
   glDrawArrays(lines ? GL_LINES : GL_POINTS, 0, static_cast<GLsizei>(count));
+  glBindVertexArray(0);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void SceneView::uploadPoints(const Scene& scene) {
+  using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
+
+  if (scene.pointsVersion != 0 && scene.pointsVersion == pointsUploadedVersion_) return;  // unchanged: keep the buffer
+  const std::size_t count = scene.points.size();
+  pointsUploadedVersion_ = scene.pointsVersion;
+  pointCount_ = count;
+  if (count == 0) return;
+
+  constexpr std::size_t kMinCapacity = 1024;
+  if (count > pointCapacity_) {
+    pointCapacity_ = std::max(kMinCapacity, pointCapacity_);
+    while (pointCapacity_ < count) pointCapacity_ *= 2;
+  }
+  glBindBuffer(GL_ARRAY_BUFFER, pointBuffer_.id());
+  // Orphan: a new, uninitialised store, so the driver need not wait for draws still reading the old one.
+  glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(pointCapacity_ * sizeof(ColorVertex)), nullptr,
+               GL_DYNAMIC_DRAW);
+  glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(ColorVertex)), scene.points.data());
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  ++uploadCount_;
+}
+
+void SceneView::drawPoints() {
+  using namespace gl31;  // NOLINT(google-build-using-namespace): glbinding's OpenGL 3.1 API
+
+  if (pointCount_ == 0) return;
+  glBindVertexArray(pointArray_.id());
+  glBindBuffer(GL_ARRAY_BUFFER, pointBuffer_.id());
+  setupAttributes(positionLocation_, colorLocation_);
+  glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(pointCount_));
   glBindVertexArray(0);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
@@ -172,7 +220,8 @@ bool SceneView::render(const Scene& scene, int width, int height) {
   glUniformMatrix4fv(projectionLocation_, 1, GL_FALSE, scene.projection.m.data());
   glLineWidth(1.0F);
   glPointSize(scene.pointSize);
-  drawVertices(scene.points, false, pointBuffer_, pointArray_);
+  uploadPoints(scene);
+  drawPoints();
   drawVertices(scene.lines, true, lineBuffer_, lineArray_);
 
   glUseProgram(0);

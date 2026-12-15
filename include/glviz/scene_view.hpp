@@ -6,6 +6,7 @@
 #include <imgui.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -31,7 +32,13 @@ struct ColorVertex {
 
 /// What to draw. The spans are only read during the call.
 struct Scene {
+  /// Points. They live in a persistent GPU buffer. With `pointsVersion == 0` they are uploaded every call. With a
+  /// non-zero `pointsVersion` they are uploaded only when it differs from the version of the last upload; when it is
+  /// the same, `points` is ignored (it may be empty) and the stored points are drawn. Change the version whenever the
+  /// points change. (After the Window was replaced the stored points are gone: pass the points again with a new
+  /// version.)
   std::span<const ColorVertex> points;
+  std::uint64_t pointsVersion = 0;
   std::span<const ColorVertex> lines;  ///< Pairs of vertices: {0, 1}, {2, 3}, ... A trailing odd vertex is ignored.
   Mat4 view;                           ///< World to camera.
   Mat4 projection;                     ///< Camera to clip space.
@@ -70,6 +77,10 @@ class SceneView {
   [[nodiscard]] bool readPixels(std::vector<std::uint8_t>& rgba);
 
   [[nodiscard]] ImTextureID textureId() const;
+  /// Number of point uploads so far (a cheap counter, for tests and statistics).
+  [[nodiscard]] std::uint64_t uploadCount() const { return uploadCount_; }
+  /// Capacity of the point buffer in vertices: grows by doubling, never shrinks.
+  [[nodiscard]] std::size_t pointCapacity() const { return pointCapacity_; }
   [[nodiscard]] int width() const { return width_; }
   [[nodiscard]] int height() const { return height_; }
 
@@ -77,6 +88,8 @@ class SceneView {
   [[nodiscard]] bool ensureResources();
   [[nodiscard]] bool resizeTarget(int width, int height);
   void drawVertices(std::span<const ColorVertex> vertices, bool lines, Buffer& buffer, VertexArray& array);
+  void uploadPoints(const Scene& scene);
+  void drawPoints();
 
   Program program_;
   Buffer pointBuffer_;
@@ -86,6 +99,10 @@ class SceneView {
   Framebuffer framebuffer_;
   Renderbuffer depth_;
   ColorTexture color_;
+  std::size_t pointCapacity_ = 0;  // vertices the point buffer can hold
+  std::size_t pointCount_ = 0;     // vertices stored
+  std::uint64_t pointsUploadedVersion_ = 0;
+  std::uint64_t uploadCount_ = 0;
   int viewLocation_ = -1;
   int projectionLocation_ = -1;
   int positionLocation_ = -1;
